@@ -81,7 +81,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: build-and-test
     runs-on: ubuntu-latest
     permissions:
@@ -97,9 +97,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${GITHUB_REF#refs/tags/}"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/*.zip --clobber
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" dist/*.zip --clobber
+            else
+              gh release create "$tag" dist/*.zip --generate-notes --title "$tag"
+            fi
           else
-            gh release create "$tag" dist/*.zip --generate-notes --title "$tag"
+            tag="canary"
+            zip_file=$(ls dist/tonk-excerpt-*.zip | head -n 1)
+            cp "$zip_file" dist/tonk-excerpt-main.zip
+            short_sha="${GITHUB_SHA:0:7}"
+            notes="Automated build from \`main\` commit ${short_sha} (${GITHUB_SHA})."
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" \
+                -f sha="$GITHUB_SHA" -F force=true >/dev/null
+              gh release edit "$tag" --title "Latest build (main)" --notes "$notes" --prerelease
+              gh release upload "$tag" dist/*.zip --clobber
+            else
+              gh release create "$tag" dist/*.zip \
+                --target "$GITHUB_SHA" \
+                --title "Latest build (main)" \
+                --notes "$notes" \
+                --prerelease
+            fi
           fi

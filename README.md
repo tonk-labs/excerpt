@@ -31,8 +31,10 @@ messaging host or local server required.
    - Open `chrome://extensions`
    - Enable **Developer mode**
    - Click **Load unpacked** and select `extension/`
-   - Or download the prebuilt zip from **Actions → CI → Artifacts** (or a GitHub
-     Release) and unzip it before loading unpacked.
+   - Or download the latest prebuilt zip from the
+     [canary release](https://github.com/tonk-labs/excerpt/releases/tag/canary)
+     (`tonk-excerpt-main.zip`, updated on every push to `main`) and unzip it
+     before loading unpacked.
 
 ## Package
 
