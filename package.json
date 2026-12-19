@@ -8,7 +8,7 @@
     "pack": "./scripts/pack.sh",
     "test:panel": "node test/test.cjs",
     "test:clips": "node test/clips.test.cjs",
-    "test:reload": "node --experimental-default-type=module test/reload.test.cjs",
+    "test:reload": "node test/reload.test.cjs",
     "test:sync": "node test/sync.test.cjs",
     "test": "npm run test:clips && npm run test:panel && npm run test:reload && npm run test:sync"
   },
