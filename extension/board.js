@@ -1,12 +1,13 @@
 // Keep the searchable note and clip shapes stable. Composable projections on
-// the same entity add site metadata, content-addressed image/icon assets,
-// authorship, threading and source links.
+// the same entity add site metadata, content-addressed image/icon/snapshot
+// assets, authorship, threading and source links.
 export const boardSchema = {
   "trail-clip": {url:"text", title:"text", link:"text", author:"entity", byline:"text",
     created:"text", thread:"entity", original:"entity", savedby:"entity"},
   "trail-site": {site:"text"},
   "trail-image": {image:"entity"},
   "trail-icon": {icon:"entity"},
+  "trail-snapshot": {snapshot:"entity", captured:"text"},
   "trail-mention": {clip:"entity", recipient:"entity"}
 }
 
@@ -34,6 +35,65 @@ view!:
   show:
     ui: |
       <span class="trail-site">{site}</span>
+
+view!:
+  this: trail-snapshot
+  show:
+    ui: |
+      <tonk-component>
+        <script type="tonk/module">
+          customElements.get("trail-snapshot-link") ||
+            customElements.define("trail-snapshot-link", class extends HTMLElement {
+              connectedCallback() {
+                if (this.shadowRoot) return;
+                const root = this.attachShadow({ mode: "open" });
+                root.innerHTML =
+                  "<style>" +
+                  "button{border:0;padding:2px 7px;border-radius:999px;cursor:pointer;" +
+                  "font:500 11.5px/1.3 system-ui,-apple-system,sans-serif;" +
+                  "background:light-dark(rgba(34,112,232,.1),rgba(88,156,255,.18));" +
+                  "color:light-dark(#1a56b0,#a8ceff);white-space:nowrap}" +
+                  "button:hover{background:light-dark(rgba(34,112,232,.18),rgba(88,156,255,.28))}" +
+                  "dialog{width:min(94vw,1100px);height:min(90vh,860px);padding:0;border:0;" +
+                  "border-radius:12px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.35);" +
+                  "background:light-dark(#fff,#1c1c1f);color:light-dark(#1d1d21,#ececf0)}" +
+                  "dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(4px)}" +
+                  ".bar{display:flex;align-items:center;justify-content:space-between;gap:12px;" +
+                  "padding:10px 14px;font:500 13px/1.3 system-ui,-apple-system,sans-serif;" +
+                  "border-bottom:1px solid light-dark(rgba(0,0,0,.08),rgba(255,255,255,.1))}" +
+                  ".bar button{font-size:15px;padding:3px 9px}" +
+                  "iframe{display:block;width:100%;height:calc(100% - 43px);border:0;background:#fff}" +
+                  "</style>" +
+                  "<button type=button>Snapshot</button>" +
+                  "<dialog><div class=bar><span>Archived snapshot</span><button type=button class=x>Close</button></div>" +
+                  "<iframe sandbox></iframe></dialog>";
+                const btn = root.querySelector("button");
+                const dlg = root.querySelector("dialog");
+                const frame = root.querySelector("iframe");
+                const label = root.querySelector(".bar span");
+                root.querySelector(".x").onclick = () => dlg.close();
+                dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
+                btn.onclick = async () => {
+                  const scope = this.getAttribute("with") || "";
+                  const entity = this.getAttribute("entity") || "";
+                  const at = scope.indexOf("@");
+                  if (at < 1 || !entity || scope.includes("{")) return;
+                  const captured = this.getAttribute("captured") || "";
+                  label.textContent = captured ? "Archived snapshot · " + captured.slice(0, 10) : "Archived snapshot";
+                  dlg.showModal();
+                  if (frame.dataset.loaded === entity) return;
+                  const url = "/api/repository/" + scope.slice(at + 1) +
+                    "/branch/" + scope.slice(0, at) + "/blob/" + entity;
+                  const resp = await window.fetch(url);
+                  if (!resp.ok) return;
+                  frame.srcdoc = await resp.text();
+                  frame.dataset.loaded = entity;
+                };
+              }
+            });
+        </script>
+      </tonk-component>
+      <trail-snapshot-link entity={snapshot} captured={captured} with={dom.host/with}></trail-snapshot-link>
 
 view!:
   this: trail-clip
@@ -67,12 +127,12 @@ view!:
           --tonk-prose-padding:0;--tonk-prose-bg:transparent;--tonk-prose-border:transparent;
           --tonk-prose-fg:light-dark(#1f57b0,#b3d4ff);--tonk-prose-font-size:13.5px}
         .trail-note-bubble:empty {display:none}
-        .trail-foot {display:flex;align-items:center;justify-content:space-between;gap:.75rem;
+        .trail-foot {display:flex;align-items:center;justify-content:space-between;gap:.65rem;
           padding:.7rem 1.15rem;font-size:12.5px;line-height:1.35;
           background:light-dark(#fafafa,rgba(255,255,255,.03));
           border-top:1px solid light-dark(rgba(0,0,0,.06),rgba(255,255,255,.08))}
         .trail-source {display:flex;align-items:center;gap:.45rem;min-width:0;color:inherit;text-decoration:none}
-        .trail-source tonk-display {display:contents}
+        .trail-source tonk-display, .trail-foot-meta tonk-display {display:contents}
         .trail-source:hover .trail-title {text-decoration:underline}
         .trail-icon-slot {display:inline-flex;width:16px;height:16px;flex:none;align-items:center;justify-content:center;overflow:hidden;border-radius:3px}
         .trail-icon-slot tonk-blob-media {display:block;width:16px;height:16px}
@@ -80,6 +140,7 @@ view!:
         .trail-site {font-weight:600;color:light-dark(#222,#e8e8ec);white-space:nowrap}
         .trail-site:empty {display:none}
         .trail-title {color:light-dark(#6c6c75,#9e9ea8);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .trail-foot-meta {display:flex;align-items:center;gap:.45rem;flex:none}
         .trail-author {flex:none;font-size:11.5px;font-weight:500;padding:.18rem .55rem;border-radius:999px;
           background:light-dark(rgba(0,0,0,.055),rgba(255,255,255,.09));
           color:light-dark(#4a4a52,#d0d0d8);white-space:nowrap}
@@ -104,7 +165,10 @@ view!:
             <tonk-display entity={this} model=trail-site view=ui></tonk-display>
             <span class="trail-title">{title}</span>
           </a>
-          <span class="trail-author">{byline}</span>
+          <span class="trail-foot-meta">
+            <tonk-display entity={this} model=trail-snapshot view=ui></tonk-display>
+            <span class="trail-author">{byline}</span>
+          </span>
         </footer>
       </article>
 `

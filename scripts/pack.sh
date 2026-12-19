@@ -2,7 +2,7 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 ext="$root/extension"
-for required in "$ext/manifest.json" "$ext/runtime/index.js" "$ext/library/prose-editor.js"; do
+for required in "$ext/manifest.json" "$ext/runtime/index.js" "$ext/library/prose-editor.js" "$ext/library/freeze-dry.js"; do
   if [ ! -f "$required" ]; then
     echo "Missing built file $required. Run ./scripts/build.sh first." >&2
     exit 1

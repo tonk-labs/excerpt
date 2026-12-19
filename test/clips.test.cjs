@@ -21,6 +21,10 @@ async function test() {
       res.writeHead(200, {"Content-Type":"image/svg+xml"})
       return res.end("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><circle cx='16' cy='16' r='14' fill='#222'/></svg>")
     }
+    if (req.url === "/style.css") {
+      res.writeHead(200, {"Content-Type":"text/css"})
+      return res.end("article { color: rgb(34, 51, 68); }")
+    }
     res.writeHead(404).end()
   })
   mediaServer.listen(0, "127.0.0.1")
@@ -45,7 +49,9 @@ async function test() {
       body:`<head><title>In Search of Objects</title>
         <meta property="og:site_name" content="ben-evans.com">
         <meta property="og:image" content="${mediaOrigin}/hero.svg">
-        <link rel="icon" href="${mediaOrigin}/icon.svg"></head>
+        <link rel="icon" href="${mediaOrigin}/icon.svg">
+        <link rel="stylesheet" href="${mediaOrigin}/style.css">
+        <script>window.__liveScriptRan = true</script></head>
         <article>Private text outside the clipping.<p>First blue ocean here.</p><p>Second blue <b>ocean</b> there.</p></article>`}))
     await page.goto(url)
     const click = async label => {
@@ -93,6 +99,13 @@ async function test() {
     assert.equal(clip.site,"ben-evans.com")
     assert.match(clip.imageAsset,/^asset:[a-zA-Z0-9]+$/)
     assert.match(clip.iconAsset,/^asset:[a-zA-Z0-9]+$/)
+    assert.match(clip.snapshotAsset,/^asset:[a-zA-Z0-9]+$/)
+    assert.ok(clip.snapshotCaptured)
+    const savedSnap = await send({action:"snapshot",space:first,subject:first,clipId:clip.id})
+    assert.match(savedSnap.html,/Second blue/)
+    assert.match(savedSnap.html,/data:text\/css;base64,/)
+    assert.doesNotMatch(savedSnap.html,/__liveScriptRan/)
+    assert.doesNotMatch(savedSnap.html,/color-scheme: initial !important/)
     assert.match(clip.prefix,/Second blue/)
     assert.match(clip.suffix,/there\./)
     assert.equal(clip.byline,me.name)
@@ -110,6 +123,18 @@ async function test() {
     await reply.locator(".note-item prose-editor").waitFor()
     await reply.locator('#hero[src^="data:image/svg+xml;base64,"]').waitFor()
     await reply.locator('#favicon[src^="data:image/svg+xml;base64,"]').waitFor()
+    await reply.locator("#open-snapshot").waitFor()
+    const [snapTab] = await Promise.all([
+      context.waitForEvent("page"),
+      reply.locator("#open-snapshot").click()
+    ])
+    await snapTab.waitForLoadState("domcontentloaded")
+    await snapTab.locator("#jump").waitFor({timeout:10000})
+    const archivedText = await snapTab.frameLocator("#archive").locator("article").textContent()
+    assert.match(archivedText, /Second blue ocean there\./)
+    const archivedColor = await snapTab.frameLocator("#archive").locator("article").evaluate(el => getComputedStyle(el).color)
+    assert.equal(archivedColor, "rgb(34, 51, 68)")
+    await snapTab.close()
     await reply.locator("#editor .ProseMirror").click()
     await page.keyboard.type("Reply here")
     await reply.locator("#save").click()
@@ -127,6 +152,9 @@ async function test() {
     assert.equal(copied.site,clip.site)
     assert.equal(copied.imageAsset,clip.imageAsset)
     assert.equal(copied.iconAsset,clip.iconAsset)
+    assert.equal(copied.snapshotAsset,clip.snapshotAsset)
+    const copiedSnap = await send({action:"snapshot",space:second,subject:second,clipId:copied.id})
+    assert.match(copiedSnap.html,/Second blue/)
     const copiedHero = await send({action:"asset",space:second,subject:second,asset:copied.imageAsset})
     assert.match(copiedHero,/^data:image\/svg\+xml;base64,/)
     assert.equal(copied.original,clip.id)

@@ -13,6 +13,8 @@
     "test": "npm run test:clips && npm run test:panel && npm run test:reload && npm run test:sync"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
+    "freeze-dry": "1.0.0",
     "playwright-core": "1.66.0"
   }
 }

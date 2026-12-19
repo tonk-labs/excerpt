@@ -1,6 +1,6 @@
 import {passageLink} from "./board.js"
 import {preview} from "./previews.js"
-import {capture, pattern, request} from "./trails.js"
+import {capture, captureSnapshot, pattern, request} from "./trails.js"
 
 const $ = selector => document.querySelector(selector)
 const spaces = $("#spaces"), setup = $("#setup"), status = $("#status")
@@ -290,7 +290,14 @@ async function showPages(query, background = false, mode = query ? "search" : "l
       if (mode === "clips") pages.reverse()
       pages = pages.map(item => ({
         url:passageLink(item.url,item),title:item.quote || item.title,
-        detail:[item.comment,[item.byline,item.board,item.title].filter(Boolean).join(" · ")].filter(Boolean).join("\n")
+        detail:[item.comment,[item.byline,item.board,item.title].filter(Boolean).join(" · ")].filter(Boolean).join("\n"),
+        snapshotUrl:item.snapshotAsset
+          ? chrome.runtime.getURL("snapshot.html") + "#" + new URLSearchParams({
+              space: item.space || space.space,
+              subject: catalog.find(r => r.name === (item.space || space.space))?.subject || space.subject,
+              clip: item.id
+            })
+          : ""
       }))
     }
   } catch (error) {
@@ -311,7 +318,7 @@ async function showPages(query, background = false, mode = query ? "search" : "l
     board.rel = "noopener noreferrer"
     saved.append(board)
   }
-  for (const {url,title,detail,kind} of pages) {
+  for (const {url,title,detail,kind,snapshotUrl} of pages) {
     const row = document.createElement("article")
     const link = document.createElement("a")
     link.href = url
@@ -319,6 +326,14 @@ async function showPages(query, background = false, mode = query ? "search" : "l
     link.target = "_blank"
     link.rel = "noopener"
     row.append(link)
+    if (snapshotUrl) {
+      const snap = document.createElement("a")
+      snap.href = snapshotUrl
+      snap.textContent = " · Snapshot"
+      snap.target = "_blank"
+      snap.rel = "noopener"
+      row.append(snap)
+    }
     if (detail && detail !== link.textContent) {
       const excerpt = document.createElement("div")
       excerpt.textContent = (kind === "comment" ? "Note · " : kind === "quote" ? "Quote · " : "") + detail
@@ -351,7 +366,8 @@ async function save(target, annotate) {
   if (latest.page.url !== page.url || target !== active) throw Error("Page changed. Check the selection.")
   const text = comment.value
   const note = annotate && (selection.quote || text.trim()) ? {...selection, comment: text} : null
-  const data = await request({action: "save", space, subject: target.subject, page: latest.page, note, query: selection.quote})
+  const snapshot = note ? await captureSnapshot(tabId) : null
+  const data = await request({action: "save", space, subject: target.subject, page: latest.page, note, snapshot, query: selection.quote})
   if (target !== active) return
   if (note && comment.value === text) {
     comment.value = ""

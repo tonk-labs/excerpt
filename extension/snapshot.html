@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archived snapshot · Tonk</title>
+<link rel="stylesheet" href="snapshot.css">
+<header id="bar">
+  <div class="meta">
+    <span class="pill">Archived snapshot</span>
+    <strong id="title">Loading snapshot…</strong>
+    <span id="captured"></span>
+    <span id="author" hidden></span>
+  </div>
+  <div class="actions">
+    <button id="jump" type="button" hidden>Jump to highlight</button>
+    <a id="live" hidden target="_blank" rel="noopener noreferrer">Open live page ↗</a>
+  </div>
+</header>
+<section id="clip-bar" hidden>
+  <p id="excerpt"><span id="prefix"></span><mark id="quote"></mark><span id="suffix"></span></p>
+  <prose-editor id="note" readonly hidden></prose-editor>
+</section>
+<p id="error" role="status" hidden></p>
+<iframe id="archive" sandbox="allow-same-origin" title="Archived page snapshot"></iframe>
+<script type="module" src="snapshot.js"></script>
+</html>

@@ -101,7 +101,22 @@ body.has-thread #excerpt { max-height: 66px; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 1;
 }
+#open-snapshot {
+  flex: none;
+  border: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  font: 600 11px/1.3 inherit;
+  color: light-dark(#1a56b0, #a8ceff);
+  background: light-dark(rgba(34,112,232,.11), rgba(88,156,255,.18));
+}
+#open-snapshot:hover {
+  background: light-dark(rgba(34,112,232,.2), rgba(88,156,255,.28));
+}
+#open-snapshot[hidden] { display: none; }
 #conversation {
   display: flex;
   flex-direction: column;

@@ -1,6 +1,6 @@
 import {preview} from "./previews.js"
 import {database} from "./database.js"
-import {capture, pattern} from "./trails.js"
+import {capture, captureSnapshot, pattern} from "./trails.js"
 
 chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: false})
 chrome.action.onClicked.addListener(tab => {
@@ -15,11 +15,17 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     })
     return true
   }
+  if (typeof message?.snapshotResource === "string" && sender.tab?.active && !sender.tab.incognito && sender.frameId === 0) {
+    fetchSnapshotResource(message.snapshotResource).then(data => reply({data}), () => reply({data: null}))
+    return true
+  }
   if (message === "selectionPreview" && sender.tab?.active && !sender.tab.incognito && sender.frameId === 0) {
     inspect(sender.tab, {selectionDocument:sender.documentId}).then(() => reply(true), () => reply(false))
     return true
   }
-  if (!message?.trails || sender.url !== chrome.runtime.getURL("panel.html")) return
+  const trustedPage = sender.url === chrome.runtime.getURL("panel.html") ||
+    sender.url?.startsWith(chrome.runtime.getURL("snapshot.html"))
+  if (!message?.trails || !trustedPage) return
   database(message.trails).then(data => reply({data}), error => reply({error: error.message}))
   return true
 })
@@ -116,6 +122,29 @@ chrome.tabs.onActivated.addListener(({tabId}) => {
   }).catch(() => {})
 })
 
+async function fetchSnapshotResource(url) {
+  if (!/^https?:\/\//i.test(url)) return null
+  const response = await fetch(url, {
+    credentials: "omit",
+    redirect: "follow",
+    signal: AbortSignal.timeout(4000)
+  })
+  if (!response.ok) return null
+  const length = Number(response.headers.get("content-length") || 0)
+  if (length > 2 * 1024 * 1024) return null
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (!bytes.length || bytes.length > 2 * 1024 * 1024) return null
+  let binary = ""
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return {
+    type: response.headers.get("content-type") || "application/octet-stream",
+    base64: btoa(binary),
+    url: response.url || url
+  }
+}
+
 function normalizeUrl(value) {
   try {
     const parsed = new URL(value)
@@ -162,6 +191,12 @@ async function inline(message, sender) {
   if (message.action === "asset") {
     return database({action:"asset", space:board.name, subject:board.subject, asset:message.asset})
   }
+  if (message.action === "openSnapshot") {
+    if (typeof message.id !== "string") throw Error()
+    const params = new URLSearchParams({space: board.name, subject: board.subject, clip: message.id})
+    await chrome.tabs.create({url: chrome.runtime.getURL("snapshot.html") + "#" + params})
+    return true
+  }
   if (message.action !== "save") throw Error()
   const {page,documentId} = await capture(sender.tab.id)
   if (normalizeUrl(page.url) !== normalizeUrl(message.url) || documentId !== sender.documentId) {
@@ -179,8 +214,9 @@ async function inline(message, sender) {
   const {quote = "", prefix = "", suffix = ""} = parent || copy || message.selection || {}
   const comment = String(copy ? copy.comment : message.comment ?? "")
   if (!quote || quote.length > 3000 || comment.length > 3000 || (parent && !comment.trim())) throw Error()
+  const snapshot = !parent && !copy ? await captureSnapshot(sender.tab.id) : null
   const result = await database({action:"save",inline:true,space:board.name,subject:board.subject,
-    page, note:{quote,prefix,suffix,comment},parent,copy})
+    page, note:{quote,prefix,suffix,comment},parent,copy,snapshot})
   chrome.runtime.sendMessage({refreshTab:sender.tab.id}).catch(() => {})
   return result.state
 }

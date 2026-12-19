@@ -152,6 +152,12 @@ window.addEventListener("message", function connect(event) {
       showAssetOrPreview($("#favicon"), meta.iconAsset, meta.icon)
       $("#site").textContent = meta.site || ""
       $("#page-title").textContent = meta.title || ""
+      if (meta.snapshotAsset && meta.space && meta.id) {
+        const snap = $("#open-snapshot")
+        snap.hidden = false
+        snap.title = meta.snapshotCaptured ? "Captured " + meta.snapshotCaptured : "Open archived page snapshot"
+        snap.onclick = () => port.postMessage({action:"openSnapshot",space:meta.space,id:meta.id})
+      }
 
       const choose = (item,space) => {
         source = item

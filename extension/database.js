@@ -261,15 +261,41 @@ async function captureAsset(base, sourceUrl, maxBytes, fallbackName) {
   }
 }
 
-async function copyAsset(fromBase, toBase, ref, fallbackName) {
+async function copyAsset(fromBase, toBase, ref, fallbackName, maxBytes = 4 * 1024 * 1024) {
   if (typeof ref !== "string" || !/^(?:asset|blob):[a-zA-Z0-9]+$/.test(ref)) return null
   try {
     const response = await apiRaw(fromBase + "/blob/" + encodeURIComponent(ref))
     const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase()
-    if (!contentType.startsWith("image/")) return null
+    if (!contentType.startsWith("image/") && contentType !== "text/html") return null
     const bytes = new Uint8Array(await response.arrayBuffer())
-    if (!bytes.length || bytes.length > 4 * 1024 * 1024) return null
+    if (!bytes.length || bytes.length > maxBytes) return null
     return await uploadBlob(toBase, bytes, contentType, fallbackName)
+  } catch {
+    return null
+  }
+}
+
+async function uploadSnapshot(base, html, title) {
+  if (typeof html !== "string" || !html.length) return null
+  try {
+    const bytes = new TextEncoder().encode(html)
+    if (!bytes.length || bytes.length > 12 * 1024 * 1024) return null
+    const slug = (title || "snapshot").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "snapshot"
+    return await uploadBlob(base, bytes, "text/html", slug + ".html")
+  } catch {
+    return null
+  }
+}
+
+async function readSnapshotHtml(base, ref) {
+  if (typeof ref !== "string" || !/^(?:asset|blob):[a-zA-Z0-9]+$/.test(ref)) return null
+  try {
+    const response = await apiRaw(base + "/blob/" + encodeURIComponent(ref))
+    const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase()
+    if (contentType !== "text/html") return null
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (!bytes.length || bytes.length > 12 * 1024 * 1024) return null
+    return new TextDecoder().decode(bytes)
   } catch {
     return null
   }
@@ -299,10 +325,13 @@ async function clips(base, filter, repo = null) {
       const siteRow = (await read(base, "trail-site", undefined, undefined, {id:row.id}))?.[0]
       const imageRow = (await read(base, "trail-image", undefined, undefined, {id:row.id}))?.[0]
       const iconRow = (await read(base, "trail-icon", undefined, undefined, {id:row.id}))?.[0]
+      const snapRow = (await read(base, "trail-snapshot", undefined, undefined, {id:row.id}))?.[0]
       result.push({
         site: siteRow?.site || hostOf(row.url),
         imageAsset: imageRow?.image || "",
         iconAsset: iconRow?.icon || "",
+        snapshotAsset: snapRow?.snapshot || "",
+        snapshotCaptured: snapRow?.captured || "",
         ...row, ...note,
         ...(mine ? {mentionedMe: mine.has(row.id)} : {})
       })
@@ -311,34 +340,46 @@ async function clips(base, filter, repo = null) {
   return result.sort((a,b) => a.created.localeCompare(b.created))
 }
 
-async function addClip(base, repo, docs, page, note, id, parent, copy) {
+async function addClip(base, repo, docs, page, note, id, parent, copy, snapshot) {
   const clipInstalled = await read(base, "trail-clip", undefined, ["url"], {url:page.url})
   const siteInstalled = await read(base, "trail-site", undefined, ["site"], {id})
   const imageInstalled = await read(base, "trail-image", undefined, ["image"], {id})
   const iconInstalled = await read(base, "trail-icon", undefined, ["icon"], {id})
+  const snapInstalled = await read(base, "trail-snapshot", undefined, ["snapshot"], {id})
   const mentionInstalled = await read(base, "trail-mention", undefined, ["clip"], {clip:id})
   if (!clipInstalled) docs.push(definition("trail-clip"))
   if (!siteInstalled) docs.push(definition("trail-site"))
   if (!imageInstalled) docs.push(definition("trail-image"))
   if (!iconInstalled) docs.push(definition("trail-icon"))
+  if (!snapInstalled) docs.push(definition("trail-snapshot"))
   if (!mentionInstalled) docs.push(definition("trail-mention"))
-  if (!clipInstalled || !siteInstalled || !imageInstalled || !iconInstalled) docs.push(boardViews)
+  if (!clipInstalled || !siteInstalled || !imageInstalled || !iconInstalled || !snapInstalled) docs.push(boardViews)
   if (!clipInstalled) {
     const home = await api(base + "/evaluate?transact=false", "POST", "name:\n  this: id:tonk/space\n  entity: ?entity")
     const rows = home.matches_after[0].results
     if (!rows.length || rows[0].fields.entity === "tonk:blank") docs.push(boardHome)
   }
-  let imageAsset = null, iconAsset = null
+  let imageAsset = null, iconAsset = null, snapshotAsset = null, snapshotCaptured = ""
   if (copy?.space) {
     const fromBase = "repository/" + copy.space + "/branch/main"
     if (copy.imageAsset) imageAsset = await copyAsset(fromBase, base, copy.imageAsset, "clip-image")
     if (copy.iconAsset) iconAsset = await copyAsset(fromBase, base, copy.iconAsset, "site-icon")
+    if (copy.snapshotAsset) {
+      snapshotAsset = await copyAsset(fromBase, base, copy.snapshotAsset, "snapshot.html", 12 * 1024 * 1024)
+      snapshotCaptured = copy.snapshotCaptured || copy.created || new Date().toISOString()
+    }
   } else if (parent) {
     imageAsset = parent.imageAsset || null
     iconAsset = parent.iconAsset || null
+    snapshotAsset = parent.snapshotAsset || null
+    snapshotCaptured = parent.snapshotCaptured || ""
   } else {
     if (page.image) imageAsset = await captureAsset(base, page.image, 4 * 1024 * 1024, "clip-image")
     if (page.icon) iconAsset = await captureAsset(base, page.icon, 256 * 1024, "site-icon")
+    if (snapshot?.html) {
+      snapshotAsset = await uploadSnapshot(base, snapshot.html, page.title)
+      snapshotCaptured = snapshot.captured || new Date().toISOString()
+    }
   }
   const me = await identity(repo)
   const members = people(repo.members)
@@ -362,6 +403,7 @@ async function addClip(base, repo, docs, page, note, id, parent, copy) {
   if (site) docs.push(assertion("trail-site", id, {site}))
   if (imageAsset) docs.push(assertion("trail-image", id, {image:imageAsset}))
   if (iconAsset) docs.push(assertion("trail-icon", id, {icon:iconAsset}))
+  if (snapshotAsset) docs.push(assertion("trail-snapshot", id, {snapshot:snapshotAsset, captured:snapshotCaptured}))
   if (!copy) {
     for (const {did} of mentions(note.comment, members)) {
       docs.push(assertion("trail-mention", "urn:uuid:" + crypto.randomUUID(), {clip:id,recipient:did}))
@@ -369,7 +411,7 @@ async function addClip(base, repo, docs, page, note, id, parent, copy) {
   }
 }
 
-async function dispatch({action, invite, space, subject, page, note, query, publication, inline, parent, copy, asset}) {
+async function dispatch({action, invite, space, subject, page, note, query, publication, inline, parent, copy, asset, snapshot, clipId}) {
   if (action === "account") return account()
   if (action === "refreshAccount") {
     if (await account()) await (await service()).syncAccount()
@@ -474,6 +516,13 @@ async function dispatch({action, invite, space, subject, page, note, query, publ
   }
   if (action === "clips") return clips(base, page ? {url:page.url} : {}, repo)
   if (action === "asset") return readAssetDataUrl(base, asset)
+  if (action === "snapshot") {
+    const [clip] = clipId ? await clips(base, {id:clipId}, repo) : []
+    const ref = asset || clip?.snapshotAsset
+    const html = ref ? await readSnapshotHtml(base, ref) : null
+    if (!html) throw Error("No archived snapshot found for this clipping.")
+    return {clip: clip || null, html, board: selected.label}
+  }
   if (action === "roster") return people(repo.members)
   if (action === "mentions") {
     const ids = await mentionedClipIds(base, repo)
@@ -516,22 +565,22 @@ async function dispatch({action, invite, space, subject, page, note, query, publ
     const noteId = note && "urn:uuid:" + crypto.randomUUID()
     if (note) {
       docs.push(assertion("trail-note", noteId, {...note, page: id}))
-      await addClip(base, repo, docs, {...page, ...media}, note, noteId, parent, copy)
+      await addClip(base, repo, docs, {...page, ...media}, note, noteId, parent, copy, snapshot)
     }
     if (docs.length) await api(base + "/evaluate?transact=true", "POST", docs.join("\n"))
-    const snapshot = {}
-    const saved = pageRows(await read(base, "trail-page", snapshot, undefined, {id}))
+    const verified = {}
+    const saved = pageRows(await read(base, "trail-page", verified, undefined, {id}))
     if (saved.length !== 1 || saved[0].url !== page.url) throw Error("Could not verify the saved page.")
     if (current) Object.assign(current, saved[0])
     else pages.push(saved[0])
-    if (note) notes = await read(base, "trail-note", snapshot, undefined, {page:id}) || []
+    if (note) notes = await read(base, "trail-note", verified, undefined, {page:id}) || []
     revision = null
     if (!selected.local) {
       const added = note ? notes.find(n => n.id === noteId) : undefined
       let published
-      if (snapshot.tree && !snapshot.changed && (!note || added)) {
+      if (verified.tree && !verified.changed && (!note || added)) {
         try {
-          const patch = {tree:snapshot.tree, previous, page:saved[0], note:added}
+          const patch = {tree:verified.tree, previous, page:saved[0], note:added}
           if (await (await service()).patchSearch(space, patch)) {
             revision = (await api("repository/" + space)).branch?.main?.revision
             published = JSON.stringify(revision?.tree)

@@ -157,8 +157,9 @@ export function installClips(url, selected, selection, meta = {}) {
         port = channel.port1
         frame.contentWindow.postMessage("trails",new URL(frame.src).origin,[channel.port2])
         const cardMeta = items[0]
-          ? {title:items[0].title, site:items[0].site, space:items[0].space,
-             imageAsset:items[0].imageAsset || "", iconAsset:items[0].iconAsset || ""}
+          ? {title:items[0].title, site:items[0].site, space:items[0].space, id:items[0].id,
+             imageAsset:items[0].imageAsset || "", iconAsset:items[0].iconAsset || "",
+             snapshotAsset:items[0].snapshotAsset || "", snapshotCaptured:items[0].snapshotCaptured || ""}
           : pageMeta
         port.postMessage({items,selection,meta:cardMeta,boards:data.boards,selected})
         let saving = false
@@ -176,6 +177,10 @@ export function installClips(url, selected, selection, meta = {}) {
               if (!allowed) return
               const dataUrl = await send(action,{space,asset:request.asset})
               if (port === channel.port1) channel.port1.postMessage({asset:request.asset,dataUrl})
+            } else if (action === "openSnapshot") {
+              const match = items.find(item => item.space === space && item.id === request.id && item.snapshotAsset)
+              if (!match) return
+              await send(action,{space,id:match.id})
             } else if (action === "save") {
               const source = items.find(item => item.id === request.id && item.space === request.from)
               if (items.length && !source) return

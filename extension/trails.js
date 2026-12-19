@@ -158,3 +158,63 @@ export async function capture(tabId) {
   if (!frame.result) throw new Error("Open a readable web page.")
   return {...frame.result, documentId: frame.documentId}
 }
+
+async function freezePage(maxBytes) {
+  if (typeof globalThis.__trailsFreezeDry !== "function") return null
+  const decode = b64 => {
+    const bin = atob(b64)
+    const out = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+    return out
+  }
+  const fetchResource = async (input, init) => {
+    const url = typeof input === "string" ? input : input?.url
+    if (!url || !/^https?:\/\//i.test(url)) throw Error("Unsupported URL")
+    try {
+      const response = await fetch(url, {credentials: "omit", redirect: "follow", signal: init?.signal})
+      if (response.ok) {
+        const blob = await response.blob()
+        if (blob.size <= 2 * 1024 * 1024) return {blob, url: response.url || url}
+      }
+    } catch {}
+    if (init?.signal?.aborted) throw Error("Aborted")
+    const reply = await chrome.runtime.sendMessage({snapshotResource: url})
+    if (!reply?.data) throw Error("Resource unavailable")
+    return {
+      blob: new Blob([decode(reply.data.base64)], {type: reply.data.type}),
+      url: reply.data.url || url
+    }
+  }
+  const html = await globalThis.__trailsFreezeDry(document, {
+    addMetadata: true,
+    timeout: 6000,
+    fetchResource,
+    dryResource(resource, isRoot) {
+      resource.dry()
+      if (isRoot && resource.doc?.documentElement) {
+        for (const child of [...resource.doc.documentElement.children]) {
+          if (child.tagName === "DIV" && !child.childNodes.length && child.style?.pointerEvents === "none") {
+            child.remove()
+          }
+        }
+      }
+    }
+  })
+  if (typeof html !== "string" || !html.length) return null
+  if (new TextEncoder().encode(html).length > maxBytes) return null
+  return {html, captured: new Date().toISOString()}
+}
+
+export async function captureSnapshot(tabId, maxBytes = 12 * 1024 * 1024) {
+  try {
+    await chrome.scripting.executeScript({target: {tabId}, files: ["library/freeze-dry.js"]})
+    const [frame] = await chrome.scripting.executeScript({
+      target: {tabId},
+      func: freezePage,
+      args: [maxBytes]
+    })
+    return frame?.result || null
+  } catch {
+    return null
+  }
+}
