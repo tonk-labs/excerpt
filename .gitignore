@@ -1,0 +1,7 @@
+node_modules/
+dist/
+extension/runtime/
+extension/library/
+extension/fonts/
+.DS_Store
+__pycache__/

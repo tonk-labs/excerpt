@@ -1,0 +1,4 @@
+[submodule "tonk"]
+	path = tonk
+	url = https://github.com/tonk-labs/tonk.git
+	branch = gozala/tonk-trails

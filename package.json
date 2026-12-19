@@ -1,0 +1,18 @@
+{
+  "name": "@tonk-labs/excerpt",
+  "version": "0.8.0",
+  "private": true,
+  "description": "Clip passages, annotate pages inline, and share boards in Tonk spaces.",
+  "scripts": {
+    "build": "./scripts/build.sh",
+    "pack": "./scripts/pack.sh",
+    "test:panel": "node test/test.cjs",
+    "test:clips": "node test/clips.test.cjs",
+    "test:reload": "node --experimental-default-type=module test/reload.test.cjs",
+    "test:sync": "node test/sync.test.cjs",
+    "test": "npm run test:clips && npm run test:panel && npm run test:reload && npm run test:sync"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0"
+  }
+}

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Tonk clipping</title>
+<link rel="stylesheet" href="composer.css">
+<article id="card">
+  <button id="close" type="button" aria-label="Close">×</button>
+  <img id="hero" hidden alt="" referrerpolicy="no-referrer">
+  <p id="excerpt"><span id="prefix"></span><mark id="quote"></mark><span id="suffix"></span></p>
+  <div id="source">
+    <img id="favicon" hidden alt="" referrerpolicy="no-referrer">
+    <strong id="site"></strong>
+    <span id="page-title"></span>
+  </div>
+</article>
+<section id="conversation" hidden></section>
+<section id="board-picker" aria-label="Save to board">
+  <input id="board-filter" type="search" placeholder="Find a board…" hidden aria-label="Filter boards">
+  <div id="boards" role="listbox" aria-label="Boards"></div>
+</section>
+<div id="note-box">
+  <prose-editor id="editor" placeholder="Add a note… type @ to mention" auto-focus></prose-editor>
+  <div id="suggestions"></div>
+</div>
+<footer>
+  <small id="status" role="status">⌘↵ to clip</small>
+  <button id="save" type="button">Clip</button>
+</footer>
+<script type="module" src="composer.js"></script>
+</html>
