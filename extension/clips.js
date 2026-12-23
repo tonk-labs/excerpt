@@ -54,10 +54,26 @@ export function installClips(url, selected, selection, meta = {}) {
   const idBase = "trails" + crypto.randomUUID().replaceAll("-","")
   const highlight = idBase
   const mentionHighlight = idBase + "m"
+  const hover = new Highlight()
+  const hoverName = idBase + "hover"
+  CSS.highlights.set(hoverName, hover)
+  function emphasize(range) {
+    if (range && hover.has(range)) return
+    hover.clear()
+    if (range) hover.add(range)
+  }
+  document.addEventListener("pointermove", event => {
+    if (!pins.size || event.target === host) return
+    const point = document.caretRangeFromPoint(event.clientX, event.clientY)
+    const range = point && [...pins.values()].find(r => r.isPointInRange(point.startContainer, point.startOffset))
+    emphasize(range)
+  }, options)
+  document.addEventListener("pointerleave", () => emphasize(null), options)
   const sheet = new CSSStyleSheet()
   sheet.replaceSync(
-    "::highlight(" + highlight + "){background-color:rgba(255,224,102,.50);color:inherit}" +
-    "::highlight(" + mentionHighlight + "){background-color:rgba(255,198,64,.56);color:inherit}"
+    "::highlight(" + highlight + "){background-color:rgba(255,224,102,.15);color:inherit}" +
+    "::highlight(" + mentionHighlight + "){background-color:rgba(255,198,64,.21);color:inherit}" +
+    "::highlight(" + hoverName + "){background-color:rgba(255,213,70,.38);color:inherit}"
   )
   document.adoptedStyleSheets = [...document.adoptedStyleSheets,sheet]
   const pins = new Map()
@@ -82,6 +98,7 @@ export function installClips(url, selected, selection, meta = {}) {
     clearTimeout(pending)
     controller.abort()
     host.remove()
+    CSS.highlights.delete(hoverName)
     CSS.highlights.delete(highlight)
     CSS.highlights.delete(mentionHighlight)
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet)
@@ -141,6 +158,10 @@ export function installClips(url, selected, selection, meta = {}) {
         button.append(count)
       }
     }
+    if (!spec.offer) {
+      button.onpointerenter = button.onfocus = () => emphasize(range)
+      button.onpointerleave = button.onblur = () => emphasize(null)
+    }
     if (spec.tip) button.title = spec.tip
     button.onmousedown = e => e.preventDefault()
     button.onclick = async event => {
@@ -178,7 +199,7 @@ export function installClips(url, selected, selection, meta = {}) {
               const dataUrl = await send(action,{space,asset:request.asset})
               if (port === channel.port1) channel.port1.postMessage({asset:request.asset,dataUrl})
             } else if (action === "openSnapshot") {
-              const match = items.find(item => item.space === space && item.id === request.id && item.snapshotAsset)
+              const match = items.find(item => item.space === space && item.id === request.id)
               if (!match) return
               await send(action,{space,id:match.id})
             } else if (action === "save") {
@@ -243,6 +264,7 @@ export function installClips(url, selected, selection, meta = {}) {
   // Match visible text across markup and whitespace changes. Only reattach
   // repeated quotes when the saved surrounding text breaks the tie.
   function paint() {
+    hover.clear()
     for (const button of pins.keys()) {
       if (button !== offer) { button.remove(); pins.delete(button) }
     }

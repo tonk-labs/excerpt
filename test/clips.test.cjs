@@ -9,7 +9,7 @@ const {once} = require("node:events")
 async function test() {
   const ext = fs.mkdtempSync(path.join(os.tmpdir(),"trails-clips-"))
   fs.cpSync(path.join(__dirname,"../extension"),ext,{recursive:true})
-  fs.appendFileSync(ext+"/database.js","\nObject.assign(self,{api,database})")
+  fs.appendFileSync(ext+"/database.js","\nObject.assign(self,{api,database,previousBoards,fingerprint})")
   let mediaHits = 0
   const mediaServer = http.createServer((req, res) => {
     mediaHits++
@@ -38,6 +38,10 @@ async function test() {
     const first = await send({action:"create",space:"friends"})
     const second = await send({action:"create",space:"personal"})
     await worker.evaluate(space => chrome.storage.local.set({space}),first)
+    await worker.evaluate(async space => {
+      await self.api("repository/" + space + "/branch/main/evaluate?transact=false",
+        "POST","prose:\n  this: ?id\n  content: ?content")
+    },first)
     const [me] = await send({action:"roster",space:first,subject:first})
     assert.ok(me && me.name && me.handle, "Roster should resolve before the first clip")
     const page = await context.newPage()
@@ -47,6 +51,7 @@ async function test() {
     const url = "https://example.org/article"
     await page.route(url,route => route.fulfill({contentType:"text/html",
       body:`<head><title>In Search of Objects</title>
+        <meta name="theme-color" content="#123456"><meta property="og:description" content="Article description">
         <meta property="og:site_name" content="ben-evans.com">
         <meta property="og:image" content="${mediaOrigin}/hero.svg">
         <link rel="icon" href="${mediaOrigin}/icon.svg">
@@ -94,13 +99,26 @@ async function test() {
     await frame.locator("#save").click()
     await frame.waitForSelector("text=Saved ·",{timeout:10000})
     const clips = space => send({action:"clips",space,subject:space,page:{url}})
+    // Query the board model itself, including rows missing optional media.
+    const card = (space,id) => worker.evaluate(async ({space,id}) => {
+      const result = await self.api("repository/" + space + "/branch/main/evaluate?transact=false",
+        "POST", "trail-card:\n  this: " + id)
+      return result.matches_after[0].results[0]?.fields
+    }, {space,id})
     const [clip] = await clips(first)
     assert.equal(clip.quote,"ocean")
+    assert.equal(clip.markdown,"**ocean**")
+    assert.equal(clip.accent,"#123456")
     assert.equal(clip.site,"ben-evans.com")
     assert.match(clip.imageAsset,/^asset:[a-zA-Z0-9]+$/)
     assert.match(clip.iconAsset,/^asset:[a-zA-Z0-9]+$/)
     assert.match(clip.snapshotAsset,/^asset:[a-zA-Z0-9]+$/)
     assert.ok(clip.snapshotCaptured)
+    const rich = await card(first,clip.id)
+    assert.equal(rich.title,clip.title)
+    assert.ok(!rich.summary)
+    assert.ok([rich.image].flat().includes(clip.imageAsset))
+    assert.ok([rich.snapshot].flat().includes(clip.snapshotAsset))
     const savedSnap = await send({action:"snapshot",space:first,subject:first,clipId:clip.id})
     assert.match(savedSnap.html,/Second blue/)
     assert.match(savedSnap.html,/data:text\/css;base64,/)
@@ -161,8 +179,21 @@ async function test() {
     assert.equal(copied.comment,clip.comment)
     assert.equal((await clips(first)).length,2)
 
+    assert.equal(copied.markdown,clip.markdown)
+    assert.equal(copied.accent,clip.accent)
+    const remove = (clipId,count) => send({action:"remove",space:first,subject:first,clipId,count})
+    await assert.rejects(remove(clip.id,1),/Thread changed/)
+    const [,response] = await clips(first)
+    await remove(response.id,1)
+    assert.deepEqual((await clips(first)).map(item=>item.id),[clip.id])
+    assert.match((await send({action:"snapshot",space:first,subject:first,clipId:clip.id})).html,/Second blue/)
+    await remove(clip.id,1)
+    assert.deepEqual(await clips(first),[])
+    assert.equal((await clips(second)).length,1)
+    assert.deepEqual(await send({action:"search",space:first,subject:first,query:"blue"}),[])
     // Verify upgrading a space that briefly had a 12-field trail-clip.
-    const legacy12 = await send({action:"create",space:"legacy12"})
+    const legacy12 = await worker.evaluate(async () =>
+      (await self.api("repository/legacy12","PUT",{branch:{main:{}}})).name)
     await worker.evaluate(async space => {
       const base = "repository/" + space + "/branch/main"
       await self.api("repository/" + space)
@@ -183,6 +214,42 @@ async function test() {
     const [upgraded] = await clips(legacy12)
     assert.equal(upgraded.comment,"Works on 12-field space")
     assert.equal(upgraded.site,"ben-evans.com")
+    const plain = await card(legacy12,upgraded.id)
+    assert.equal(plain.title,upgraded.title)
+    assert.equal(plain.site,upgraded.site)
+    for (const field of ["image","icon","snapshot"]) assert.ok(!plain[field]?.length)
+    const dest = {space:legacy12,subject:legacy12}
+    const excerpt = await send({...dest,action:"reader",clipId:upgraded.id})
+    assert.equal(excerpt.text,"ocean")
+    assert.equal(excerpt.indexed,false)
+    await send({...dest,action:"save",page:{url,title:"Paper",links:[],body:"An indexed page",reading:"An **indexed** page"}})
+    for (const ref of [{page:{url}},{clipId:upgraded.id}]) {
+      const reading = await send({...dest,...ref,action:"reader"})
+      assert.equal(reading.indexed,true)
+      assert.equal(reading.markdown,"An **indexed** page")
+    }
+    assert.equal(await send({...dest,action:"upgradeBoard"}),false)
+    // Model an older shipped pair of templates, then change just the card.
+    const install = async card => worker.evaluate(async ({space,card}) => {
+      self.previousBoards.set(await self.fingerprint("older\nboard"),await self.fingerprint("original"))
+      await self.api("repository/" + space + "/branch/main/evaluate?transact=true","POST",
+        `view!:
+  this: trail-clip
+  show:
+    directory: "older"
+    ui: "board"
+view!:
+  this: trail-card
+  show:
+    ui: "${card}"
+`)
+    },{space:legacy12,card})
+    await install("customized")
+    assert.equal(await send({...dest,action:"upgradeBoard"}),false)
+    await install("original")
+    assert.equal(await send({...dest,action:"upgradeBoard"}),true)
+    assert.equal(await send({...dest,action:"upgradeBoard"}),false)
+    assert.equal((await clips(legacy12))[0].id,upgraded.id)
     assert.ok(mediaHits >= 2, "Origin media should have been captured once")
     console.log("Inline Prose clip, asset capture/copy, cross-tag anchor, @mention, reply and upgrade passed")
   } finally {

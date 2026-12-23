@@ -191,7 +191,7 @@ async function test() {
     await panel.selectOption("#spaces",repo.name)
     await panel.click("#library")
     await panel.locator("#saved a").waitFor()
-    assert.equal(await panel.locator("#saved a").getAttribute("href"),page.url)
+    assert.equal(new URLSearchParams(new URL(await panel.locator("#saved a").getAttribute("href")).hash.slice(1)).get("page"),page.url)
     await panel.click("#manage")
     await panel.click("#logout")
     await panel.locator("#login").waitFor()

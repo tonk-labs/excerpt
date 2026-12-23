@@ -2,10 +2,13 @@
   "name": "@tonk-labs/excerpt",
   "version": "0.8.0",
   "private": true,
+  "type": "module",
   "description": "Clip passages, annotate pages inline, and share boards in Tonk spaces.",
   "scripts": {
     "build": "./scripts/build.sh",
     "pack": "./scripts/pack.sh",
+    "test:board": "node test/board.test.mjs",
+    "board": "node scripts/board.mjs",
     "test:panel": "node test/test.cjs",
     "test:clips": "node test/clips.test.cjs",
     "test:reload": "node test/reload.test.cjs",

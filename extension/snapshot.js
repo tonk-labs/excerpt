@@ -46,7 +46,7 @@ function highlightAndScroll(frame, clip) {
   if (!range) return false
   if (win.CSS?.highlights && win.Highlight) {
     const sheet = new win.CSSStyleSheet()
-    sheet.replaceSync("::highlight(trails-snapshot){background-color:rgba(255,224,102,.65);color:inherit}")
+    sheet.replaceSync("::highlight(trails-snapshot){background-color:rgba(255,224,102,.23);color:inherit}")
     doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet]
     win.CSS.highlights.set("trails-snapshot", new win.Highlight(range))
   }
@@ -62,13 +62,16 @@ async function init() {
   const subject = params.get("subject") || space
   const clipId = params.get("clip") || ""
   const asset = params.get("asset") || ""
-  if (!space || (!clipId && !asset)) throw Error("Missing snapshot reference.")
+  const url = params.get("page") || ""
+  if (!space || (!clipId && !asset && !/^https?:\/\//i.test(url))) throw Error("Missing snapshot reference.")
 
-  const {clip, html, board} = await request({action: "snapshot", space, subject, clipId, asset})
+  const {clip, html, board, indexed, markdown, text, unavailable} = await request({
+    action:asset ? "snapshot" : "reader", space, subject, clipId, asset, page:{url}
+  })
   const title = clip?.title || "Archived snapshot"
   document.title = title + " · Snapshot"
   $("#title").textContent = title
-  const captured = clip?.snapshotCaptured || clip?.created
+  const captured = html ? clip?.snapshotCaptured || clip?.created : null
   if (captured) {
     const date = new Date(captured)
     $("#captured").textContent = (clip?.site ? clip.site + " · " : "") +
@@ -84,7 +87,7 @@ async function init() {
     live.href = passageLink(clip.url, clip)
     live.hidden = false
   }
-  if (clip?.quote) {
+  if (clip?.quote && (html || indexed)) {
     $("#clip-bar").hidden = false
     $("#prefix").textContent = clip.prefix || ""
     $("#quote").textContent = clip.quote
@@ -97,6 +100,28 @@ async function init() {
   }
 
   const frame = $("#archive")
+  if (!html) {
+    frame.hidden = true
+    if (unavailable) {
+      $(".pill").textContent = "Archive unavailable"
+      const retry = document.createElement("button")
+      retry.textContent = "Retry archive"
+      retry.onclick = () => location.reload()
+      $("#error").append("The archived page could not be loaded. Check that the space has synced. ",retry)
+      $("#error").hidden = false
+      return
+    }
+    $(".pill").textContent = indexed ? "Indexed text" : text ? "Saved excerpt" : "Page unavailable"
+    const section = $("#reading")
+    const heading = document.createElement("h1")
+    heading.textContent = title
+    const body = document.createElement(markdown ? "prose-editor" : "div")
+    body.setAttribute("readonly","")
+    body.textContent = markdown || text || "No saved text or archive is available."
+    section.append(heading,body)
+    section.hidden = false
+    return
+  }
   frame.addEventListener("load", () => {
     if (clip?.quote && highlightAndScroll(frame, clip)) {
       const jump = $("#jump")

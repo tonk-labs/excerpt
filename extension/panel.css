@@ -29,13 +29,13 @@ form {gap:0; align-items:stretch}
 form input {border-radius:6px 0 0 6px}
 form button {border-radius:0 6px 6px 0; margin-left:-1px}
 :focus-visible {outline:2px solid var(--tonk-text); outline-offset:2px; z-index:1}
-select, textarea, #save, #auto {width:100%}
+select, textarea, #save, #archive, #auto {width:100%}
 textarea {resize:vertical; display:block}
 button {cursor:pointer; transition:background-color var(--tonk-change)}
 button:hover {background:var(--tonk-wash-strong)}
 button:disabled {opacity:.6; cursor:wait}
 #save, #login {background:var(--tonk-main); color:var(--tonk-main-text); border-color:transparent}
-#save {margin-top:8px}
+#save, #archive {margin-top:8px}
 #save:hover, #login:hover {background:var(--tonk-main-hover)}
 #sync {background:transparent; border:none; color:var(--tonk-text-soft); opacity:1}
 #sync:enabled:hover {background:var(--tonk-wash)}
@@ -57,3 +57,13 @@ blockquote {margin:10px 0; padding:10px 12px; border-left:3px solid; background:
 article {padding:10px 0; border-top:1px solid var(--tonk-rule)}
 a {color:inherit; text-underline-offset:3px}
 article div {white-space:pre-wrap; margin-top:4px}
+
+article summary {cursor:pointer;font-weight:600;margin-top:6px}
+article details div {border-left:2px solid var(--tonk-rule);padding-left:10px}
+article prose-editor {display:block;--tonk-prose-bg:transparent;--tonk-prose-padding:6px}
+.remove {display:block;font-size:12px;min-height:26px;padding:3px 0;background:none;border:none;color:var(--tonk-text-soft)}
+.remove:hover,.remove[data-confirm] {color:light-dark(#a41922,#ff9898)}
+article .reply {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:0 8px;align-items:center;margin:10px 0;color:inherit}
+.reply strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reply time {font-size:11px;color:var(--tonk-text-soft)}
+.reply prose-editor {grid-column:1/-1;--tonk-prose-padding:0;--tonk-prose-border:transparent}

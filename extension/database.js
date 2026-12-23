@@ -1,12 +1,6 @@
-import {boardSchema, boardViews, boardHome, passageLink, people, mentions} from "./board.js"
+import {boardSchema, schema, definition, boardSetup, boardHome, installProse, passageLink, people, mentions} from "./board.js"
 import init, {activate, build, searchPassages} from "./runtime/index.js"
 import {connections} from "./connections.js"
-
-const schema = {
-  ...boardSchema,
-  "trail-page": {url: "text", title: "text", body: "text", links: "text"},
-  "trail-note": {page: "entity", quote: "text", comment: "text", prefix: "text", suffix: "text"}
-}
 
 let runtime
 async function boot() {
@@ -82,16 +76,6 @@ async function catalog() {
   const mounted = new Set(((await api("profile")).space || []).map(row => row.key))
   return rows.filter(row => row.synced || mounted.has(row.key)).map(({key,name,synced}) =>
     ({name:key, subject:key, label:name || key.slice(-8), local:!synced, mounted:mounted.has(key)}))
-}
-
-function definition(concept) {
-  let doc = "", fields = ""
-  for (const [key, kind] of Object.entries(schema[concept])) {
-    doc += "attribute!: &" + concept + "-" + key + "\n  description: \"Trails " + key +
-      "\"\n  the: xyz.tonk." + concept + "/" + key + "\n  as: " + kind + "\n\n"
-    fields += "    " + key + ": " + concept + "-" + key + "\n"
-  }
-  return doc + "concept!: &" + concept + "\n  description: \"Trails\"\n  with:\n" + fields
 }
 
 function entity(value) {
@@ -325,8 +309,12 @@ async function clips(base, filter, repo = null) {
       const siteRow = (await read(base, "trail-site", undefined, undefined, {id:row.id}))?.[0]
       const imageRow = (await read(base, "trail-image", undefined, undefined, {id:row.id}))?.[0]
       const iconRow = (await read(base, "trail-icon", undefined, undefined, {id:row.id}))?.[0]
+      const format = (await read(base, "trail-format", undefined, undefined, {id:row.id}))?.[0]
+      const summaryRow = !note.quote && (await read(base, "trail-summary", undefined, undefined, {id:row.id}))?.[0]
       const snapRow = (await read(base, "trail-snapshot", undefined, undefined, {id:row.id}))?.[0]
       result.push({
+        markdown:format?.markdown || "", accent:format?.accent || "", paper:format?.paper || "",
+        summary: summaryRow?.summary || "",
         site: siteRow?.site || hostOf(row.url),
         imageAsset: imageRow?.image || "",
         iconAsset: iconRow?.icon || "",
@@ -340,25 +328,92 @@ async function clips(base, filter, repo = null) {
   return result.sort((a,b) => a.created.localeCompare(b.created))
 }
 
-async function addClip(base, repo, docs, page, note, id, parent, copy, snapshot) {
-  const clipInstalled = await read(base, "trail-clip", undefined, ["url"], {url:page.url})
-  const siteInstalled = await read(base, "trail-site", undefined, ["site"], {id})
-  const imageInstalled = await read(base, "trail-image", undefined, ["image"], {id})
-  const iconInstalled = await read(base, "trail-icon", undefined, ["icon"], {id})
-  const snapInstalled = await read(base, "trail-snapshot", undefined, ["snapshot"], {id})
-  const mentionInstalled = await read(base, "trail-mention", undefined, ["clip"], {clip:id})
-  if (!clipInstalled) docs.push(definition("trail-clip"))
-  if (!siteInstalled) docs.push(definition("trail-site"))
-  if (!imageInstalled) docs.push(definition("trail-image"))
-  if (!iconInstalled) docs.push(definition("trail-icon"))
-  if (!snapInstalled) docs.push(definition("trail-snapshot"))
-  if (!mentionInstalled) docs.push(definition("trail-mention"))
-  if (!clipInstalled || !siteInstalled || !imageInstalled || !iconInstalled || !snapInstalled) docs.push(boardViews)
-  if (!clipInstalled) {
+// SHA-256 of the shipped trail-clip directory and detail templates. Only
+// advance known releases. A different template may be a local edit or a
+// newer client. Never replace it on mount, even if the schema looks old.
+const previousBoards = new Map([
+  ["99b8f12a2bc2d05929267447b1b473afa8f059908ea0e8ca9f19c280cac47580",
+   "d75328d89a387b3efb3b6150e7566cb7a2e8d24926c793910496ff1a1c55fe63"],
+  ["1e368f1c239d9d488a866113cd643266b5cae404e27a530a33e04abc961dec3a",
+   "2240573b448bacf90320b8fe0e4ae9e7a7568941f93f74e3e58482cc00d36f63"],
+  ["92dead291eef3b695bb1dc754c7ac0e50c9695ef9411371b853bb0d84c5dcb6b", ""],
+  ["44df67e672c696a4514c8f670557b4661d9a89502bc7fc9732544e077858ba5d",
+   "82839100f9724a39218b0330f8043f408d836b73e402be20c138179eff741de0"],
+  ["67d417f9119e1195bbbb94aabd74098a4649e51827d5655a136f31170af735ef",
+   "d60ced1fe37711e91dbbae3af7ebcfa60541f93bad5780787a542e5ca0cc6f4c"]
+])
+
+async function fingerprint(text) {
+  const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(digest),b => b.toString(16).padStart(2,"0")).join("")
+}
+
+async function boardState(base) {
+  const template = async (name,field) => {
+    const query = "xyz.tonk.view:\n  this: " + name + "\n  " + field + ": ?" + field
+    try {
+      const result = await api(base + "/evaluate?transact=false","POST",query)
+      return result.matches_after[0].results[0]?.fields[field]?.trim() || ""
+    } catch (error) {
+      // Early boards rendered trail-clip directly, before trail-card existed.
+      if (name === "trail-card" && error.message.includes('unknown name "trail-card"')) return ""
+      throw error
+    }
+  }
+  const directory = await template("trail-clip","directory")
+  if (directory.includes("<trail-thread-board-v4 ")) return "current"
+  const ui = await template("trail-clip","ui")
+  const card = await template("trail-card","ui")
+  if (!directory && !ui && !card) return "missing"
+  const expected = previousBoards.get(await fingerprint(directory + "\n" + ui))
+  return expected === (card ? await fingerprint(card) : "") ? "previous" : "unknown"
+}
+
+async function ensureProse(base) {
+  // The first evaluation mounts core. Install the library in a separate
+  // transaction once its command is available, including on older replicas.
+  try {
+    if (await read(base,"prose",undefined,["content"],{id:"urn:uuid:00000000-0000-0000-0000-000000000000"})) return
+    await api(base + "/evaluate?transact=true","POST",installProse)
+  } catch (error) {
+    if (!error.message.includes('unknown concept "library/install"')) throw error
+    console.warn("Prose needs a newer Tonk core. Showing plain text.")
+  }
+}
+
+async function upgradeBoard(base) {
+  const probe = "urn:uuid:00000000-0000-0000-0000-000000000000"
+  if (!await read(base,"trail-clip",undefined,["url"],{id:probe})) return false
+  if (await boardState(base) !== "previous") return false
+  const docs = []
+  for (const name of ["trail-summary","trail-format","trail-reading"]) {
+    if (!await read(base,name,undefined,undefined,{id:probe})) docs.push(definition(name))
+  }
+  docs.push(boardSetup)
+  await api(base + "/evaluate?transact=true","POST",docs.join("\n"))
+  await ensureProse(base)
+  return true
+}
+
+async function installMissingBoard(base, docs, id, url) {
+  const format = await read(base,"trail-format",undefined,["markdown"],{id})
+  if (format) return true
+  const clip = await read(base, "trail-clip", undefined, ["url"], {url})
+  for (const name of Object.keys(boardSchema)) {
+    const key = Object.keys(schema[name])[0]
+    if (!await read(base,name,undefined,[key],{id})) docs.push(definition(name))
+  }
+  if (!clip || ["previous","missing"].includes(await boardState(base))) docs.push(boardSetup)
+  if (!clip) {
     const home = await api(base + "/evaluate?transact=false", "POST", "name:\n  this: id:tonk/space\n  entity: ?entity")
     const rows = home.matches_after[0].results
     if (!rows.length || rows[0].fields.entity === "tonk:blank") docs.push(boardHome)
   }
+  return clip
+}
+
+async function addClip(base, repo, docs, page, note, id, parent, copy, snapshot) {
+  const clipInstalled = await installMissingBoard(base, docs, id, page.url)
   let imageAsset = null, iconAsset = null, snapshotAsset = null, snapshotCaptured = ""
   if (copy?.space) {
     const fromBase = "repository/" + copy.space + "/branch/main"
@@ -400,6 +455,13 @@ async function addClip(base, repo, docs, page, note, id, parent, copy, snapshot)
   } else {
     docs.push(assertion("trail-clip", id, clipValues))
   }
+  const format = copy || parent || page
+  docs.push(assertion("trail-format", id, {
+    markdown:note.quote ? (copy || parent || note).markdown || "" : "",
+    accent:format.accent, paper:format.paper
+  }))
+  const summary = copy?.summary || parent?.summary || page.summary
+  if (!note.quote && summary && summary !== clipValues.title) docs.push(assertion("trail-summary", id, {summary}))
   if (site) docs.push(assertion("trail-site", id, {site}))
   if (imageAsset) docs.push(assertion("trail-image", id, {image:imageAsset}))
   if (iconAsset) docs.push(assertion("trail-icon", id, {icon:iconAsset}))
@@ -409,9 +471,10 @@ async function addClip(base, repo, docs, page, note, id, parent, copy, snapshot)
       docs.push(assertion("trail-mention", "urn:uuid:" + crypto.randomUUID(), {clip:id,recipient:did}))
     }
   }
+  return snapshotAsset
 }
 
-async function dispatch({action, invite, space, subject, page, note, query, publication, inline, parent, copy, asset, snapshot, clipId}) {
+async function dispatch({action, invite, space, subject, page, note, query, publication, inline, parent, copy, asset, snapshot, clipId, archive, count}) {
   if (action === "account") return account()
   if (action === "refreshAccount") {
     if (await account()) await (await service()).syncAccount()
@@ -450,7 +513,11 @@ async function dispatch({action, invite, space, subject, page, note, query, publ
   }
   if (action === "create") {
     if (!space || space.length > 100 || /[\/?#]/.test(space)) throw Error("Choose a short space name.")
-    return (await api("repository/" + encodeURIComponent(space), "PUT", {branch: {main: {}}})).name
+    const {name} = await api("repository/" + encodeURIComponent(space), "PUT", {branch: {main: {}}})
+    const setup = [...Object.keys(schema).map(definition), boardSetup, boardHome]
+    await api("repository/" + name + "/branch/main/evaluate?transact=true","POST",setup.join("\n"))
+    await ensureProse("repository/" + name + "/branch/main")
+    return name
   }
   if (action === "join") {
     if (!invite.startsWith("https://tonk.network/")) throw Error("Paste a passlink from tonk.network.")
@@ -476,6 +543,11 @@ async function dispatch({action, invite, space, subject, page, note, query, publ
   // A listed space may have no replica on this device until first use.
   const repo = await api("repository/" + space)
   const base = "repository/" + space + "/branch/main"
+  if (action === "upgradeBoard") {
+    const changed = await upgradeBoard(base)
+    if (changed && !selected.local) database({action:"sync", space, subject, publication:{}}).catch(() => {})
+    return changed
+  }
   if (action === "sync") {
     if (selected.local) return "local only"
     const sync = () => api(base + "/sync", "POST")
@@ -514,8 +586,42 @@ async function dispatch({action, invite, space, subject, page, note, query, publ
     if (result.success && result.disposition === "completed") return "synced"
     return ["paused", "offline"].includes(result.disposition) ? result.disposition : "sync pending"
   }
+  if (action === "remove") {
+    const [clip] = await clips(base, {id:entity(clipId)})
+    if (!clip) throw Error("Clipping no longer available.")
+    const items = clip.thread === clip.id ? await clips(base, {thread:clip.id}) : [clip]
+    if (items.length !== count) throw Error("Thread changed. Reopen it before deleting.")
+    const docs = items.map(item => "trail-remove!:\n  clip: " + entity(item.id))
+    const setup = []
+    await installMissingBoard(base,setup,clip.id,clip.url)
+    docs.unshift(...setup)
+    await api(base + "/evaluate?transact=true","POST",docs.join("\n"))
+    if ((await clips(base,{id:clip.id})).length) throw Error("Could not verify deletion.")
+    if (!selected.local) database({action:"sync",space,subject,publication:{}}).catch(() => {})
+    return true
+  }
   if (action === "clips") return clips(base, page ? {url:page.url} : {}, repo)
   if (action === "asset") return readAssetDataUrl(base, asset)
+  if (action === "reader") {
+    const candidates = clipId ? await clips(base,{id:entity(clipId)}) : await clips(base,{url:page.url})
+    const refs = candidates.filter(item => item.snapshotAsset)
+      .sort((a,b) => b.snapshotCaptured.localeCompare(a.snapshotCaptured))
+    for (const clip of refs) {
+      const html = await readSnapshotHtml(base,clip.snapshotAsset)
+      if (html) return {clip,html,board:selected.label}
+    }
+    if (refs.length) return {clip:refs[0],unavailable:true}
+    const clip = candidates[0]
+    if (clipId && !clip) throw Error("Clipping no longer available.")
+    const [saved] = await read(base,"trail-page",undefined,undefined,clipId ? {id:clip.page} : {url:page.url}) || []
+    if (!saved && !clip) throw Error("Page no longer available.")
+    const [reading] = saved?.body ? await read(base,"trail-reading",undefined,undefined,{id:saved.id}) || [] : []
+    return {
+      clip:clipId ? clip : saved || clip, board:selected.label, indexed:!!saved?.body,
+      markdown:saved?.body ? reading?.markdown : clip?.markdown,
+      text:saved?.body || clip?.quote || clip?.summary || ""
+    }
+  }
   if (action === "snapshot") {
     const [clip] = clipId ? await clips(base, {id:clipId}, repo) : []
     const ref = asset || clip?.snapshotAsset
@@ -536,7 +642,21 @@ async function dispatch({action, invite, space, subject, page, note, query, publ
   const fields = action === "library" ? ["url","title"] : ["url","title","links"]
   const stored = await read(base, "trail-page", undefined, fields)
   const pages = pageRows(stored)
-  if (action === "library") return pages.map(({url,title}) => ({url,title}))
+  if (action === "library") {
+    const snapshots = await read(base, "trail-snapshot") || []
+    const latest = new Map()
+    if (snapshots.length) {
+      const notes = await read(base, "trail-note", undefined, ["page"]) || []
+      const byClip = new Map(notes.map(note => [note.id, note.page]))
+      for (const snap of snapshots) {
+        const pageId = byClip.get(snap.id)
+        if (pageId && (!latest.has(pageId) || latest.get(pageId).captured < snap.captured)) {
+          latest.set(pageId, snap)
+        }
+      }
+    }
+    return pages.map(({id,url,title}) => ({url,title,snapshotId:latest.get(id)?.id}))
+  }
   if (!["read","save"].includes(action) || !/^https?:\/\//.test(page.url)) throw Error("Open a web page first.")
   const current = pages.find(p => p.url === page.url)
   const targets = new Set(page.links)
@@ -550,24 +670,35 @@ async function dispatch({action, invite, space, subject, page, note, query, publ
   const id = current?.id || "urn:uuid:" + crypto.randomUUID()
   const annotations = current || note ? await read(base, "trail-note", undefined, undefined, {page:id}) : []
   let notes = annotations || []
+  let snapshotId
   let state = selected.local ? "local only" : "connected"
   if (action === "save") {
     const previous = current && pageRows(await read(base, "trail-page", undefined, undefined, {id}))[0]
     const docs = []
     if (!stored) docs.push(definition("trail-page"))
     if (note && !annotations) docs.push(definition("trail-note"))
-    const media = {site: page.site, icon: page.icon, image: page.image}
+    const media = {site:page.site, icon:page.icon, image:page.image, accent:page.accent, paper:page.paper, summary:page.summary}
     if (inline) page = previous || {...page, links:[], body:""}
     if (!previous || previous.title !== page.title || previous.body !== page.body ||
         JSON.stringify(previous.links) !== JSON.stringify(page.links)) {
       docs.push(assertion("trail-page", id, {...page, links: JSON.stringify(page.links)}))
     }
+    if (!inline && typeof page.reading === "string") {
+      const readings = await read(base,"trail-reading",undefined,undefined,{id})
+      if (!readings) docs.push(definition("trail-reading"))
+      if (readings?.[0]?.markdown !== page.reading) {
+        docs.push(assertion("trail-reading",id,{markdown:page.reading}))
+      }
+    }
     const noteId = note && "urn:uuid:" + crypto.randomUUID()
     if (note) {
       docs.push(assertion("trail-note", noteId, {...note, page: id}))
-      await addClip(base, repo, docs, {...page, ...media}, note, noteId, parent, copy, snapshot)
+      const asset = await addClip(base, repo, docs, {...page, ...media}, note, noteId, parent, copy, snapshot)
+      if (asset) snapshotId = noteId
+      else if (archive) throw Error("Could not store the snapshot. Try archiving again.")
     }
     if (docs.length) await api(base + "/evaluate?transact=true", "POST", docs.join("\n"))
+    if (docs.includes(boardSetup)) await ensureProse(base)
     const verified = {}
     const saved = pageRows(await read(base, "trail-page", verified, undefined, {id}))
     if (saved.length !== 1 || saved[0].url !== page.url) throw Error("Could not verify the saved page.")
@@ -596,7 +727,7 @@ async function dispatch({action, invite, space, subject, page, note, query, publ
   }
   const selection = query?.trim()
   const context = !selection && page.body ? [page.title || "", page.body] : undefined
-  const data = {...connections(pages, notes, page), matches:[], similar:[], state}
+  const data = {...connections(pages, notes, page), matches:[], similar:[], state, snapshotId}
   if ((selection || context) && pages.some(other => other.url !== page.url)) {
     // A failed derived search must not hide a confirmed save or backlinks.
     try {

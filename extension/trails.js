@@ -10,7 +10,7 @@ export function pattern(url) {
 }
 
 // Runs in the top frame's isolated world. Never read input values or rich editors.
-export function scan() {
+export function scan(includeReading = false) {
   function clean(value) {
     let url
     try { url = new URL(value) } catch { return }
@@ -29,6 +29,46 @@ export function scan() {
     if (href && href !== url && href.length <= 800) links.add(href)
     if (links.size === 100) break
   }
+  const fence = (value, min) => "`".repeat(Math.max(min, ...Array.from(value.matchAll(/`+/g), m => m[0].length + 1)))
+  const code = (value, block) => {
+    const ticks = fence(value, block ? 3 : 1)
+    if (block) return "\n\n" + ticks + "\n" + value.replace(/\n$/, "") + "\n" + ticks + "\n\n"
+    return ticks + " " + value + " " + ticks
+  }
+  const serialize = node => {
+    if (node.nodeType === 3) return node.data.replace(/\s+/g, " ").replace(/[\\`*_\[\]<>~]/g, "\\$&")
+    if (node.nodeType !== 1 && node.nodeType !== 11) return ""
+    const tag = node.localName
+    if (tag === "pre" || tag === "code") return code(node.textContent, tag === "pre")
+    const text = Array.from(node.childNodes, serialize).join("")
+    if (!text.trim()) return tag === "br" ? "  \n" : text
+    if (tag === "strong" || tag === "b") return "**" + text + "**"
+    if (tag === "em" || tag === "i") return "*" + text + "*"
+    if (tag === "a") {
+      const href = clean(node.href)
+      if (href) return "[" + text + "](" + href.replaceAll("(", "%28").replaceAll(")", "%29") + ")"
+    }
+    if (tag === "li") return "\n- " + text.trim()
+    if (tag === "blockquote") return "\n\n" + text.trim().replace(/^/gm, "> ") + "\n\n"
+    if (/^h[1-6]$/.test(tag)) return "\n\n" + "#".repeat(Number(tag[1])) + " " + text.trim() + "\n\n"
+    if (["p","div","section","article","ul","ol"].includes(tag)) return "\n\n" + text.trim() + "\n\n"
+    return text
+  }
+  // Rebuild only the nodes accepted by the text index. Cloning the whole
+  // article would also copy hidden content and form/editor values.
+  const article = document.createDocumentFragment()
+  const blocks = new Map([[root,article]])
+  const block = el => {
+    if (!blocks.has(el)) {
+      const parent = block(el.parentElement)
+      const node = document.createElement(["p","div","section","article","blockquote","ol","ul","li",
+        "pre","code","em","i","strong","b","a","h1","h2","h3","h4","h5","h6"].includes(el.localName) ? el.localName : "span")
+      if (node.localName === "a" && clean(el.href)) node.href = clean(el.href)
+      parent.append(node)
+      blocks.set(el,node)
+    }
+    return blocks.get(el)
+  }
   const parts = []
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   let size = 0
@@ -39,6 +79,9 @@ export function scan() {
         parent.closest("form, textarea, script, style, noscript, select, [hidden], [aria-hidden=true]") ||
         !parent.checkVisibility({visibilityProperty: true, opacityProperty: true})) continue
     const text = node.textContent.trim()
+    if (includeReading && (text || parent.closest("pre") || node.data.length < 100)) {
+      block(parent).append(node.data.slice(0,30000-size))
+    }
     if (text) {
       parts.push(text)
       size += text.length
@@ -46,7 +89,7 @@ export function scan() {
   }
   const body = parts.join(" ").replace(/\s+/g, " ").slice(0, 30000)
   const selection = getSelection()
-  let quote = "", prefix = "", suffix = ""
+  let markdown = "", quote = "", prefix = "", suffix = ""
   if (selection.rangeCount && !selection.isCollapsed &&
       !document.activeElement?.closest("input, textarea, [contenteditable]")) {
     const range = selection.getRangeAt(0)
@@ -83,6 +126,25 @@ export function scan() {
       if (back) return compact.slice(-48).replace(/^\S+\s+/, "")
       return compact.slice(0, 48).replace(/\s+\S+$/, "")
     }
+    // Keep the exact text anchor for reattachment. Only serialize the
+    // selected DOM, including a partially selected code block's ancestor.
+    const source = range.commonAncestorContainer
+    const container = source.nodeType === 1 ? source : source.parentElement
+    if (quote && selection.toString().trim().length <= 3000) {
+      const fragment = range.cloneContents()
+      fragment.querySelectorAll("script,style,template,noscript,form,input,textarea,select,[contenteditable],[hidden],[aria-hidden=true]").forEach(el => el.remove())
+      const wrapper = container.closest("pre,code,strong,b,em,i,a,h1,h2,h3,h4,h5,h6")
+      const outer = container.closest("pre") || wrapper
+      const tree = outer ? outer.cloneNode(false) : fragment
+      if (outer) tree.append(fragment)
+      // A selection can span CSS-hidden descendants. Never persist text
+      // from a clone unless the user selected that same visible text.
+      const compact = text => text.replace(/\s/g, "")
+      if (compact(tree.textContent) === compact(quote)) {
+        const formatted = serialize(tree).trim()
+        if (formatted.length <= 12000) markdown = formatted
+      }
+    }
     prefix = around(range.startContainer, range.startOffset, true)
     suffix = around(range.endContainer, range.endOffset, false)
   }
@@ -113,6 +175,12 @@ export function scan() {
     } catch { return "" }
   }
   const meta = selector => document.querySelector(selector)?.getAttribute("content")?.trim() || ""
+  const description = (
+    meta('meta[property="og:description" i],meta[name="og:description" i]') ||
+    meta('meta[name="twitter:description" i],meta[property="twitter:description" i]') ||
+    meta('meta[name="description" i]')
+  ).replace(/\s+/g, " ")
+  const summary = description.length > 500 ? description.slice(0, 499).trimEnd() + "…" : description
   const site = (
     meta('meta[property="og:site_name"]') ||
     meta('meta[name="application-name"]') ||
@@ -149,12 +217,25 @@ export function scan() {
       }
     }
   }
-  return {page: {url, title: document.title.slice(0, 500), links: [...links], body, site, icon, image},
-          selection: {quote, prefix, suffix}}
+  // Capture colors, never pixels. Normalize through canvas to keep CSS
+  // values from the page out of shared styles.
+  const canvas = document.createElement("canvas").getContext("2d")
+  const color = value => {
+    if (!canvas || !value || !CSS.supports("color", value)) return ""
+    canvas.fillStyle = value
+    return /^#[0-9a-f]{6}$/i.test(canvas.fillStyle) ? canvas.fillStyle : ""
+  }
+  const accent = color(meta('meta[name="theme-color"]')) ||
+    color(getComputedStyle(root.querySelector("a[href]") || root).color)
+  const paper = color(getComputedStyle(root).backgroundColor) ||
+    color(getComputedStyle(document.body).backgroundColor) || color(getComputedStyle(document.documentElement).backgroundColor)
+  const reading = includeReading ? serialize(article).trim().slice(0,60000) : ""
+  return {page: {url, accent, paper, reading, title: document.title.slice(0, 500), links: [...links], body, site, icon, image, summary},
+          selection: {quote, prefix, suffix, markdown}}
 }
 
-export async function capture(tabId) {
-  const [frame] = await chrome.scripting.executeScript({target: {tabId}, func: scan})
+export async function capture(tabId, includeReading = false) {
+  const [frame] = await chrome.scripting.executeScript({target: {tabId}, func: scan, args:[includeReading]})
   if (!frame.result) throw new Error("Open a readable web page.")
   return {...frame.result, documentId: frame.documentId}
 }
@@ -201,15 +282,16 @@ async function freezePage(maxBytes) {
     }
   })
   if (typeof html !== "string" || !html.length) return null
-  if (new TextEncoder().encode(html).length > maxBytes) return null
+  if (new TextEncoder().encode(html).length > maxBytes) return {error: "Snapshot exceeds 12 MiB."}
   return {html, captured: new Date().toISOString()}
 }
 
-export async function captureSnapshot(tabId, maxBytes = 12 * 1024 * 1024) {
+export async function captureSnapshot(tabId, documentId, maxBytes = 12 * 1024 * 1024) {
+  const target = {tabId, documentIds: [documentId]}
   try {
-    await chrome.scripting.executeScript({target: {tabId}, files: ["library/freeze-dry.js"]})
+    await chrome.scripting.executeScript({target, files: ["library/freeze-dry.js"]})
     const [frame] = await chrome.scripting.executeScript({
-      target: {tabId},
+      target,
       func: freezePage,
       args: [maxBytes]
     })

@@ -66,7 +66,7 @@ body.has-thread #hero { max-height: 68px; }
 body.has-thread #excerpt { max-height: 66px; }
 #prefix, #suffix { color: light-dark(#9898a1, #7e7e88); }
 #quote {
-  background: light-dark(#ffe58f, rgba(255,210,76,.30));
+  background: rgba(255,210,76,.12);
   color: light-dark(#1a1a1c, #faf6ea);
   padding: .06em .16em;
   border-radius: 3px;
@@ -127,12 +127,10 @@ body.has-thread #excerpt { max-height: 66px; }
 }
 #conversation[hidden] { display: none; }
 .note-item {
-  border-radius: 12px;
   padding: 9px 11px;
-  background: light-dark(#edf5ff, rgba(88,156,255,.13));
-  color: light-dark(#194a96, #bcd9ff);
+  color: inherit;
 }
-.note-item.reply { margin-left: 14px; }
+.note-item.reply { margin-left: 19px; padding-left: 16px; border-left: 2px solid #8884; }
 .note-item.mentioned {
   background: light-dark(#fff6dc, rgba(255,204,64,.16));
   color: light-dark(#6c4100, #ffe08a);
@@ -325,3 +323,7 @@ footer {
 }
 #save:hover { background: light-dark(#1a5cc4, #2563eb); }
 #save:disabled { opacity: .55; cursor: wait; }
+
+#excerpt {border-left:3px solid color-mix(in srgb,var(--accent,#ac9447) 58%,transparent)}
+#excerpt prose-editor {display:block;--tonk-prose-padding:0;--tonk-prose-bg:transparent;--tonk-prose-border:transparent;--tonk-prose-font-size:14px}
+#excerpt:hover #quote {background:rgba(255,210,76,.25)}

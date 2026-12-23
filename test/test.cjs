@@ -45,7 +45,7 @@ async function test(root) {
       }))
       const page = await context.newPage()
       await page.route("https://example.org/**", route => route.fulfill({
-        contentType:"text/html", body:'<title>Paper</title><article>Dialog storage <a href="/two">Related</a><a href="/reference">Citation</a></article>'
+        contentType:"text/html", body:'<title>Paper</title><meta name="description" content="Fallback"><meta name="twitter:description" content="A short summary of the paper."><article>Dialog storage <a href="/two">Related</a><a href="/reference">Citation</a></article>'
       }))
       await page.route("https://example.net/**", route => route.fulfill({
         contentType:"text/html", body:'<title>Another site</title><article>Dialog storage <a href="https://example.org/reference">Citation</a></article>'
@@ -57,9 +57,37 @@ async function test(root) {
           await panel.fill("#create input", "reading")
           await panel.click("#create button")
           await panel.getByText("Not indexed · local only").waitFor()
+          const archive = panel.getByRole("button", {name:"Archive page", exact:true})
+          // Simulate a missing bundle without changing the extension on disk.
+          await panel.evaluate(() => {
+            const execute = chrome.scripting.executeScript
+            chrome.scripting.executeScript = options => {
+              if (options.files?.includes("library/freeze-dry.js")) {
+                chrome.scripting.executeScript = execute
+                throw Error("Missing bundle")
+              }
+              return execute(options)
+            }
+          })
+          await archive.click()
+          await panel.getByText(/Could not archive this page/).waitFor()
+          await panel.getByText("Saved pages · 0").waitFor()
+          await archive.click()
+          await status.getByText("Open snapshot").waitFor()
+          await panel.click("#board")
+          await panel.locator("#saved").getByText(/A short summary of the paper/).waitFor()
+          const [viewer] = await Promise.all([
+            context.waitForEvent("page"),
+            panel.locator("#saved").getByText("Open snapshot").click()
+          ])
+          await viewer.frameLocator("#archive").getByText("Dialog storage", {exact:false}).waitFor()
+          assert.equal(await viewer.locator("#clip-bar").isVisible(), false)
+          await viewer.close()
+          await page.bringToFront()
+          await panel.getByText("Indexed · local only", {exact:true}).waitFor()
           await panel.fill("textarea", "A useful note")
           await panel.click("#save")
-          await panel.getByText("Saved · local only").waitFor()
+          await status.getByText("Open snapshot").waitFor()
         }
         await panel.getByText("A useful note", {exact:true}).waitFor()
         if (!restart) {
@@ -75,7 +103,7 @@ async function test(root) {
         }
         for (const query of ["useful note","Dialog storage","Paper","example.org"]) {
           await search(query)
-          assert.equal(await panel.locator("#saved a").getAttribute("href"),"https://example.org/one")
+          assert.equal(new URLSearchParams(new URL(await panel.locator("#saved a").getAttribute("href")).hash.slice(1)).get("page"),"https://example.org/one")
           if (query === "useful note") assert.match(await panel.innerText("#saved"),/Note · A useful note/)
         }
         if (!restart) {
@@ -97,8 +125,8 @@ async function test(root) {
         await search("nonexistentterm")
         assert.match(await panel.innerText("#saved"),/No matches/)
         await panel.click("#library")
-        await panel.locator("#saved a").waitFor()
-        assert.equal(await panel.locator("#saved a").getAttribute("href"), "https://example.org/one")
+        await panel.locator("#saved").getByText("Open snapshot").waitFor()
+        assert.equal(new URLSearchParams(new URL(await panel.locator("#saved a").first().getAttribute("href")).hash.slice(1)).get("page"), "https://example.org/one")
         await page.goto("https://example.net/other")
         await panel.getByRole("heading",{name:"Another site"}).waitFor()
         await panel.getByText("Similar pages · 1").waitFor()

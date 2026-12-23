@@ -1,3 +1,5 @@
+import "./library/prose-editor.js"
+import {threads} from "./threads.js"
 import {passageLink} from "./board.js"
 import {preview} from "./previews.js"
 import {capture, captureSnapshot, pattern, request} from "./trails.js"
@@ -33,9 +35,12 @@ function render(data) {
         if (item.quote) {
           const {quote} = item
           link.href = passageLink(active.page.url,item)
-          link.textContent = "“" + quote + "”"
+          link.textContent = "“" + previewText(quote) + "”"
         }
         detail.textContent = item.comment
+        if (!item.quote && !item.comment) {
+          detail.append(snapshotLink(active.space, active.subject, item.id))
+        }
       } else {
         link.href = item.url
         link.textContent = item.title || item.url
@@ -223,9 +228,15 @@ function indicate(state) {
 function syncSpace() {
   const row = catalog.find(row => row.name === spaces.value)
   sync.hidden = !row || row.local
-  if (sync.hidden) return
-  indicate("syncing")
-  request({action:"sync", ...destination()}).catch(() => {
+  if (!row) return
+  const dest = destination()
+  if (!row.local) indicate("syncing")
+  const ready = row.local ? Promise.resolve("local only") : request({action:"sync", ...dest})
+  ready.then(state => {
+    if (state !== "synced" && state !== "local only") return
+    return request({action:"upgradeBoard", ...dest}).catch(() =>
+      console.warn("Could not update the Trails view. The existing board is still available."))
+  }).catch(() => {
     if (spaces.value === row.name) indicate("sync pending")
   })
 }
@@ -274,6 +285,85 @@ async function refreshMentions() {
   }
 }
 
+function readerURL(space,subject,reference) {
+  return chrome.runtime.getURL("snapshot.html") + "#" + new URLSearchParams({space,subject,...reference})
+}
+
+function snapshotLink(space, subject, clip) {
+  const link = document.createElement("a")
+  link.href = readerURL(space,subject,{clip})
+  link.textContent = "Open snapshot"
+  link.target = "_blank"
+  link.rel = "noopener"
+  return link
+}
+
+function previewText(text) {
+  return text.length > 240 ? text.slice(0,237).trimEnd() + "…" : text
+}
+
+function removal(item, destination, label) {
+  const button = document.createElement("button")
+  button.className = "remove"
+  button.textContent = label
+  button.onclick = async () => {
+    if (!button.dataset.confirm) {
+      button.dataset.confirm = "true"
+      button.textContent = "Confirm " + label.toLowerCase()
+      button.onblur = () => { delete button.dataset.confirm; button.textContent = label }
+      return
+    }
+    button.disabled = true
+    try {
+      await request({action:"remove", ...destination, clipId:item.id, count:1 + (item.replies?.length || 0)})
+      if (spaces.value !== destination.space) return
+      await refresh()
+      await showPages("", false, "clips")
+      refreshMentions()
+      status.textContent = "Deleted from this space."
+    } catch (error) {
+      status.textContent = error.message
+      button.disabled = false
+    }
+  }
+  return button
+}
+
+function showThread(row, item, space) {
+  if (item.quote && (item.markdown || item.quote.length > 240)) {
+    const passage = document.createElement("details")
+    const summary = document.createElement("summary")
+    summary.textContent = "Full passage"
+    const text = document.createElement(item.markdown ? "prose-editor" : "div")
+    text.setAttribute("readonly","")
+    text.textContent = item.markdown || item.quote
+    passage.append(summary,text)
+    row.append(passage)
+  }
+  if (item.replies.length) {
+    const discussion = document.createElement("details")
+    const summary = document.createElement("summary")
+    summary.textContent = item.replies.length + (item.replies.length === 1 ? " reply" : " replies")
+    discussion.append(summary)
+    for (const reply of item.replies) {
+      const line = document.createElement("div")
+      line.className = "reply"
+      const author = document.createElement("strong")
+      author.textContent = reply.byline
+      const time = document.createElement("time")
+      time.dateTime = reply.created
+      time.textContent = new Date(reply.created).toLocaleDateString(undefined,{month:"short",day:"numeric"})
+      const body = document.createElement("prose-editor")
+      body.setAttribute("readonly","")
+      body.textContent = reply.comment
+      line.append(author,time,removal(reply,space,"Delete reply"),body)
+      discussion.append(line)
+    }
+    row.append(discussion)
+  }
+  row.append(removal(item,space,item.replies.length ? "Delete thread" : "Delete clip"))
+}
+
 async function showPages(query, background = false, mode = query ? "search" : "library") {
   saved.dataset.mode = mode
   const space = destination()
@@ -287,17 +377,11 @@ async function showPages(query, background = false, mode = query ? "search" : "l
   try {
     pages = await request({action:mode === "mentions" ? "allMentions" : mode, ...space, query})
     if (mode === "clips" || mode === "mentions") {
-      if (mode === "clips") pages.reverse()
+      if (mode === "clips") pages = threads(pages)
       pages = pages.map(item => ({
-        url:passageLink(item.url,item),title:item.quote || item.title,
-        detail:[item.comment,[item.byline,item.board,item.title].filter(Boolean).join(" · ")].filter(Boolean).join("\n"),
-        snapshotUrl:item.snapshotAsset
-          ? chrome.runtime.getURL("snapshot.html") + "#" + new URLSearchParams({
-              space: item.space || space.space,
-              subject: catalog.find(r => r.name === (item.space || space.space))?.subject || space.subject,
-              clip: item.id
-            })
-          : ""
+        item, url:passageLink(item.url,item),title:previewText(item.quote || item.title),
+        detail:[item.summary,item.comment,[item.byline,item.board,item.title].filter(Boolean).join(" · ")].filter(Boolean).join("\n"),
+        space:item.space, snapshotId:item.snapshotAsset && item.id
       }))
     }
   } catch (error) {
@@ -318,27 +402,24 @@ async function showPages(query, background = false, mode = query ? "search" : "l
     board.rel = "noopener noreferrer"
     saved.append(board)
   }
-  for (const {url,title,detail,kind,snapshotUrl} of pages) {
+  for (const {item,url,title,detail,kind,snapshotId,space:board} of pages) {
     const row = document.createElement("article")
     const link = document.createElement("a")
-    link.href = url
+    const subject = catalog.find(r => r.name === board)?.subject || space.subject
+    link.href = readerURL(board || space.space,subject,item ? {clip:item.id} : {page:url})
     link.textContent = title || url
     link.target = "_blank"
     link.rel = "noopener"
     row.append(link)
-    if (snapshotUrl) {
-      const snap = document.createElement("a")
-      snap.href = snapshotUrl
-      snap.textContent = " · Snapshot"
-      snap.target = "_blank"
-      snap.rel = "noopener"
-      row.append(snap)
+    if (snapshotId) {
+      row.append(" · ", snapshotLink(board || space.space, subject, snapshotId))
     }
     if (detail && detail !== link.textContent) {
       const excerpt = document.createElement("div")
       excerpt.textContent = (kind === "comment" ? "Note · " : kind === "quote" ? "Quote · " : "") + detail
       row.append(excerpt)
     }
+    if (mode === "clips") showThread(row,item,space)
     saved.append(row)
   }
   if (!pages.length && mode === "mentions") saved.append("No one has mentioned you yet.")
@@ -360,24 +441,33 @@ for (const [selector,mode] of [["#library","library"],["#board","clips"],["#ment
   })
 }
 
-async function save(target, annotate) {
+async function save(target, annotate, archive = false) {
   const {page, selection, space, tabId} = target
-  const latest = await capture(tabId)
-  if (latest.page.url !== page.url || target !== active) throw Error("Page changed. Check the selection.")
+  const latest = await capture(tabId, true)
+  if (latest.page.url !== page.url || latest.documentId !== target.documentId || target !== active) throw Error("Page changed. Check the selection.")
   const text = comment.value
-  const note = annotate && (selection.quote || text.trim()) ? {...selection, comment: text} : null
-  const snapshot = note ? await captureSnapshot(tabId) : null
-  const data = await request({action: "save", space, subject: target.subject, page: latest.page, note, snapshot, query: selection.quote})
+  const note = archive ? {quote:"", prefix:"", suffix:"", comment:""}
+    : annotate && (selection.quote || text.trim()) ? {...selection, comment: text} : null
+  if (note) status.textContent = "Archiving page…"
+  const snapshot = note ? await captureSnapshot(tabId, latest.documentId) : null
+  if (archive && !snapshot?.html) throw Error(snapshot?.error || "Could not archive this page. Try reloading it.")
   if (target !== active) return
-  if (note && comment.value === text) {
+  const data = await request({action: "save", space, subject: target.subject, page: latest.page, note, snapshot, archive, query: selection.quote})
+  if (target !== active) return
+  if (annotate && note && comment.value === text) {
     comment.value = ""
     drafts.delete(target.key)
   }
   label()
   render(data)
   refreshMentions()
+  if (!saved.hidden && ["library", "clips"].includes(saved.dataset.mode)) await showPages("", true, saved.dataset.mode)
+  if (target !== active) return
   status.textContent = data.state === "local only" ? "Saved · local only" : "Saved locally"
+  if (data.snapshotId) status.append(" · ", snapshotLink(space, target.subject, data.snapshotId))
+  else if (note) status.append(" · ", snapshot?.error || "Page snapshot unavailable.")
 }
+run($("#archive"), "click", () => save(active, false, true))
 run($("#save"), "click", () => save(active, true))
 run($("#auto"), "click", async () => {
   const target = active

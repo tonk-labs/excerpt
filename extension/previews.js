@@ -171,7 +171,7 @@ export async function preview(target, data) {
     target: {documentIds:[target.documentId], tabId:target.tabId},
     func:installClips, args:[target.page.url, target.space, target.selection, {
       title: target.page.title || "", site: target.page.site || "",
-      icon: target.page.icon || "", image: target.page.image || ""
+      accent: target.page.accent, icon: target.page.icon || "", image: target.page.image || ""
     }]
   })
   await chrome.scripting.executeScript({

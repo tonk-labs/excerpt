@@ -14,7 +14,7 @@
   </div>
   <div class="actions">
     <button id="jump" type="button" hidden>Jump to highlight</button>
-    <a id="live" hidden target="_blank" rel="noopener noreferrer">Open live page ↗</a>
+    <a id="live" title="Visit the live page, which may have changed" hidden target="_blank" rel="noopener noreferrer">Open latest ↗</a>
   </div>
 </header>
 <section id="clip-bar" hidden>
@@ -22,6 +22,7 @@
   <prose-editor id="note" readonly hidden></prose-editor>
 </section>
 <p id="error" role="status" hidden></p>
+<section id="reading" hidden></section>
 <iframe id="archive" sandbox="allow-same-origin" title="Archived page snapshot"></iframe>
 <script type="module" src="snapshot.js"></script>
 </html>

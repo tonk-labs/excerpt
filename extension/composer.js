@@ -134,6 +134,15 @@ window.addEventListener("message", function connect(event) {
       $("#prefix").textContent = selection.prefix || ""
       $("#quote").textContent = selection.quote || ""
       $("#suffix").textContent = selection.suffix || ""
+      if (selection.markdown) {
+        const excerpt = document.createElement("prose-editor")
+        excerpt.setAttribute("readonly","")
+        excerpt.textContent = selection.markdown
+        $("#excerpt").replaceChildren(excerpt)
+      }
+      if (/^#[a-f0-9]{6}$/i.test(selection.accent || meta.accent)) {
+        $("#card").style.setProperty("--accent",selection.accent || meta.accent)
+      }
       const showAssetOrPreview = (el, asset, previewUrl) => {
         if (asset && meta.space) {
           const list = pendingAssets.get(asset)
@@ -152,10 +161,11 @@ window.addEventListener("message", function connect(event) {
       showAssetOrPreview($("#favicon"), meta.iconAsset, meta.icon)
       $("#site").textContent = meta.site || ""
       $("#page-title").textContent = meta.title || ""
-      if (meta.snapshotAsset && meta.space && meta.id) {
+      if (meta.space && meta.id) {
         const snap = $("#open-snapshot")
         snap.hidden = false
-        snap.title = meta.snapshotCaptured ? "Captured " + meta.snapshotCaptured : "Open archived page snapshot"
+        if (!meta.snapshotAsset) snap.textContent = "Read saved text"
+        snap.title = !meta.snapshotAsset ? "Read saved text" : meta.snapshotCaptured ? "Captured " + meta.snapshotCaptured : "Open archived page snapshot"
         snap.onclick = () => port.postMessage({action:"openSnapshot",space:meta.space,id:meta.id})
       }
 

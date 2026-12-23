@@ -24,7 +24,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
-  background: light-dark(#ffe58f, rgba(255,210,76,.26));
+  background: rgba(255,210,76,.14);
   color: light-dark(#523a00, #ffe58f);
 }
 #title {
@@ -103,3 +103,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 }
 #error { padding: 24px; margin: 0; color: light-dark(#9e2626, #ff9999); }
 #archive { flex: 1 1 auto; width: 100%; border: 0; background: #ffffff; }
+#reading {overflow:auto;padding:clamp(1rem,5vw,4rem) max(1.3rem,calc((100% - 44rem)/2));font:18px/1.65 Georgia,serif;overflow-wrap:anywhere}
+#reading h1 {font:600 1.8rem/1.22 system-ui;margin:0 0 1.5rem}
+#reading div {white-space:pre-wrap}
+#reading prose-editor {display:block;--tonk-prose-bg:transparent;--tonk-prose-border:transparent;--tonk-prose-padding:0;--tonk-prose-font-size:17px;--tonk-prose-fg:inherit}

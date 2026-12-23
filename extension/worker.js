@@ -88,7 +88,7 @@ async function inspect(tab, {navigation = false, selectionDocument} = {}) {
 
   let snapshot
   try {
-    snapshot = await capture(tab.id)
+    snapshot = await capture(tab.id, !!grant)
   } catch {
     // Browser-protected pages and sites with access withheld by Chrome.
     return
@@ -211,12 +211,13 @@ async function inline(message, sender) {
     if (from === board) parent = clip
     else copy = {...clip, space:from.name}
   }
-  const {quote = "", prefix = "", suffix = ""} = parent || copy || message.selection || {}
+  const {quote = "", prefix = "", suffix = "", markdown = ""} = parent || copy || message.selection || {}
   const comment = String(copy ? copy.comment : message.comment ?? "")
   if (!quote || quote.length > 3000 || comment.length > 3000 || (parent && !comment.trim())) throw Error()
-  const snapshot = !parent && !copy ? await captureSnapshot(sender.tab.id) : null
+  const snapshot = !parent && !copy ? await captureSnapshot(sender.tab.id, documentId) : null
   const result = await database({action:"save",inline:true,space:board.name,subject:board.subject,
-    page, note:{quote,prefix,suffix,comment},parent,copy,snapshot})
+    page, note:{quote,prefix,suffix,comment,markdown},parent,copy,snapshot})
   chrome.runtime.sendMessage({refreshTab:sender.tab.id}).catch(() => {})
+  if (!parent && !copy && !result.snapshotId) return snapshot?.error || "Page snapshot unavailable."
   return result.state
 }
